@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>토끼의 벽돌 정원</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at top,#fff8e4,transparent 65%),#f9e6ef;color:#533750;font-family:system-ui,sans-serif}main{width:min(750px,100%);margin:auto;padding:25px 16px 32px}header{text-align:center}h1{font-size:clamp(1.8rem,6vw,3rem);margin:0;letter-spacing:-.08em}header p{margin:6px 0 18px;color:#77596d}.stats,.items,.controls{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}.stats{margin-bottom:10px}.stats span,.items span{background:#fffaf8;padding:6px 13px;border-radius:30px;border:1px solid #f1d9e4;font-weight:700}.board{position:relative;overflow:hidden;border:5px solid white;border-radius:26px;background:#fff9f3;box-shadow:0 12px 32px #9d54782b}canvas{display:block;width:100%;height:auto;touch-action:none}.overlay{position:absolute;inset:0;display:grid;place-items:center;background:#fff3f67a;text-align:center;padding:8px}.overlay[hidden]{display:none}.card{padding:clamp(8px,3vw,22px);border:2px solid white;border-radius:24px;background:#fffaf5;box-shadow:0 8px 24px #ad628340}.mascot{font-size:clamp(24px,6vw,52px)}h2{margin:0;font-size:clamp(17px,4vw,28px)}.card p{margin:6px 0 10px;font-size:clamp(12px,2.6vw,16px)}button{border:0;border-radius:24px;padding:8px 18px;font:inherit;font-weight:800;color:#57384d;background:#fff9f3;cursor:pointer}button:focus-visible{outline:3px solid #8e4d77;outline-offset:2px}button:disabled{opacity:.5;cursor:default}.primary{background:#f9a9c6;color:#562e49;box-shadow:0 3px 0 #d981a4}.controls,.items{margin-top:12px}.items{font-size:.82rem}.hint{text-align:center;color:#77596d;font-size:.82rem;margin:12px 0 0}
+</style>
+<main>
+<header><h1>🐰 토끼의 벽돌 정원</h1><p>알록달록 벽돌을 깨고 떨어지는 선물을 받아요!</p></header>
+<div class="stats"><span>점수 <b id="score">0</b></span><span>목숨 <b id="lives">3</b></span><span>정원 <b id="level">1 / 3</b></span></div>
+<div class="board">
+<canvas id="game" width="680" height="440" aria-label="벽돌깨기 게임판"></canvas>
+<div class="overlay" id="overlay"><div class="card"><div class="mascot" id="mascot" aria-hidden="true">🐰</div><h2 id="message">정원에 놀러 갈까요?</h2><p id="detail">벽돌을 전부 깨면 다음 정원이 열려요.</p><button id="action" class="primary">게임 시작</button></div></div>
+</div>
+<div class="controls"><button id="pause" disabled>⏸ 일시정지</button><button id="reset">↻ 처음부터</button></div>
+<div class="items" aria-label="아이템 안내"><span>🎀 패들 넓어짐</span><span>🐢 공 느려짐</span><span>💗 목숨 +1</span></div>
+<p class="hint">마우스 · 터치 · ← → 이동 / 스페이스바 시작 · 일시정지</p>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const canvas = el('game'), ctx = canvas.getContext('2d');
+const {width: W, height: H} = canvas;
+const padY = H - 34, radius = 8;
+const colors = ['#f9a9c6','#ffca9f','#ffe394','#a9e4c5','#cdbcf6'];
+const gifts = ['🎀','🐢','💗'];
+const keys = new Set();
+const background = ctx.createLinearGradient(0,0,0,H);
+background.addColorStop(0,'#fff1f5'); background.addColorStop(1,'#fff9e9');
+let state, score, lives, level, bricks, drops, ball, pad, wide, slow, clock, turn;
+let last = 0, carry = 0;
+const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi,x));
+
+function stats() {
+  el('score').textContent = score;
+  el('lives').textContent = '♥ '.repeat(lives).trim() || '0';
+  el('level').textContent = `${level} / 3`;
+}
+function show(next, icon, title, detail, button) {
+  state = next;
+  el('overlay').hidden = next === 'playing';
+  el('pause').disabled = next !== 'playing' && next !== 'paused';
+  el('pause').textContent = next === 'paused' ? '▶ 계속하기' : '⏸ 일시정지';
+  if (next === 'playing') return;
+  el('mascot').textContent = icon; el('message').textContent = title;
+  el('detail').textContent = detail; el('action').textContent = button;
+}
+function serve() {
+  pad = W / 2; wide = slow = 0; drops = [];
+  ball = {x: pad, y: padY - 21, vx: (turn++ % 2 ? -1 : 1) * 135, vy: -280 - level * 28};
+}
+function garden() {
+  bricks = [];
+  for (let row = 0; row < level + 2; row++) {
+    for (let col = 0; col < 9; col++) {
+      if (level === 2 && (row + col) % 7 === 0) continue;
+      if (level === 3 && row === 0 && (col < 2 || col > 6)) continue;
+      bricks.push({x: 20 + col * 72, y: 40 + row * 34, w: 64, h: 26, color: colors[row], gift: (row * 9 + col) % 5 === 2 ? (row * 9 + col + level) % 3 : -1});
+    }
+  }
+  serve(); stats();
+}
+function reset() {
+  score = 0; lives = 3; level = 1; clock = 0; turn = 0; keys.clear();
+  garden(); show('ready','🐰','정원에 놀러 갈까요?','벽돌을 전부 깨면 다음 정원이 열려요.','게임 시작');
+}
+function action() {
+  if (state === 'playing') { show('paused','🐰','잠깐 쉬어가요','준비됐으면 이어서 놀아요.','계속하기'); return; }
+  if (state === 'lost' || state === 'won') reset();
+  show('playing');
+}
+function move(x) {
+  const half = padWidth() / 2;
+  pad = clamp(x,half,W-half);
+}
+const padWidth = () => wide > clock ? 158 : 104;
+
+function update(dt) {
+  clock += dt;
+  move(pad + ((keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0)) * 520 * dt);
+  const factor = slow > clock ? .62 : 1;
+  const prevX = ball.x, prevY = ball.y;
+  ball.x += ball.vx * dt * factor; ball.y += ball.vy * dt * factor;
+  if (ball.x < radius || ball.x > W - radius) { ball.x = clamp(ball.x,radius,W-radius); ball.vx *= -1; }
+  if (ball.y < radius) { ball.y = radius; ball.vy = Math.abs(ball.vy); }
+  if (ball.vy > 0 && prevY + radius <= padY && ball.y + radius >= padY && Math.abs(ball.x - pad) <= padWidth()/2 + radius) {
+    const angle = clamp((ball.x - pad) / (padWidth()/2),-1,1) * 1.05;
+    const speed = Math.min(525,Math.hypot(ball.vx,ball.vy) + 7);
+    ball.y = padY - radius; ball.vx = Math.sin(angle)*speed; ball.vy = -Math.cos(angle)*speed;
+  }
+  for (let i = 0; i < bricks.length; i++) {
+    const b = bricks[i];
+    if (ball.x + radius < b.x || ball.x - radius > b.x+b.w || ball.y + radius < b.y || ball.y - radius > b.y+b.h) continue;
+    if (prevY + radius <= b.y || prevY - radius >= b.y+b.h) { ball.vy *= -1; ball.y = prevY; }
+    else { ball.vx *= -1; ball.x = prevX; }
+    bricks.splice(i,1); score += 10; stats();
+    if (b.gift >= 0) drops.push({x:b.x+b.w/2,y:b.y+b.h/2,kind:b.gift});
+    break;
+  }
+  if (!bricks.length) {
+    if (level === 3) { show('won','🌷','모든 정원을 완성했어요!',`최종 점수 ${score}점`,'다시 놀기'); return; }
+    level++; garden(); show('ready','🌼',`${level}번째 정원이 열렸어요!`,'새로운 벽돌을 만나러 가요.','다음 정원'); return;
+  }
+  for (let i = drops.length - 1; i >= 0; i--) {
+    const drop = drops[i]; drop.y += 135 * dt;
+    if (Math.abs(drop.y-padY) <= 16 && Math.abs(drop.x-pad) <= padWidth()/2 + 10) {
+      if (drop.kind === 0) wide = clock + 12;
+      if (drop.kind === 1) slow = clock + 8;
+      if (drop.kind === 2) lives = Math.min(lives+1,5);
+      score += 15; stats(); drops.splice(i,1);
+    } else if (drop.y > H+16) drops.splice(i,1);
+  }
+  if (ball.y > H + radius) {
+    lives--; stats();
+    if (!lives) show('lost','🐇','이번 정원은 여기까지!',`최종 점수 ${score}점`,'다시 도전');
+    else { serve(); show('ready','🐰','다시 받아볼까요?',`목숨이 ${lives}개 남았어요.`,'계속하기'); }
+  }
+}
+function round(x,y,w,h,r,fill) {
+  ctx.beginPath(); ctx.roundRect(x,y,w,h,r); ctx.fillStyle = fill; ctx.fill();
+}
+function dot(x,y,r,fill) {
+  ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle = fill; ctx.fill();
+}
+function draw() {
+  ctx.fillStyle = background; ctx.fillRect(0,0,W,H);
+  for (let i = 0; i < 39; i++) dot((i*97+16)%W,(i*61+10)%H,i%3+1,'#e6acc638');
+  for (const b of bricks) {
+    round(b.x,b.y+3,b.w,b.h,9,'#a4688329');
+    round(b.x,b.y,b.w,b.h,9,b.color);
+    round(b.x+7,b.y+4,b.w-14,3,2,'#ffffff75');
+    dot(b.x+26,b.y+15,1.5,'#70475d'); dot(b.x+38,b.y+15,1.5,'#70475d');
+    ctx.beginPath(); ctx.arc(b.x+32,b.y+16,2.7,0,Math.PI); ctx.strokeStyle='#70475d';ctx.stroke();
+  }
+  const w = padWidth();
+  round(pad-w/2,padY,w,15,8,'#d986aa'); round(pad-w/2,padY-2,w,13,8,'#f6a4c7');
+  round(pad-12,padY-13,8,15,4,'#f6a4c7'); round(pad+4,padY-13,8,15,4,'#f6a4c7');
+  dot(ball.x,ball.y,radius,'#e690b7'); dot(ball.x-2,ball.y-2,3,'#fff4f8');
+  ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.font='18px sans-serif';
+  for (const d of drops) { dot(d.x,d.y,14,'#fff'); ctx.fillText(gifts[d.kind],d.x,d.y+1); }
+}
+function frame(now) {
+  if (state === 'playing') {
+    carry += Math.min((now-last)/1000,.05);
+    while (carry >= 1/180 && state === 'playing') { update(1/180); carry -= 1/180; }
+  } else carry = 0;
+  last = now; draw(); requestAnimationFrame(frame);
+}
+function pointer(e) {
+  if (state !== 'playing') return;
+  const rect = canvas.getBoundingClientRect(); move((e.clientX-rect.left)*W/rect.width);
+}
+canvas.addEventListener('pointerdown', e => { canvas.setPointerCapture(e.pointerId); pointer(e); });
+canvas.addEventListener('pointermove',pointer);
+window.addEventListener('keydown',e => {
+  if (e.code === 'Space' && e.target.tagName !== 'BUTTON') { e.preventDefault(); if (!e.repeat) action(); }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); keys.add(e.key); }
+});
+window.addEventListener('keyup',e => keys.delete(e.key));
+window.addEventListener('blur',() => { keys.clear(); if (state === 'playing') action(); });
+el('action').onclick = () => { action(); el('action').blur(); };
+el('pause').onclick = () => { action(); el('pause').blur(); };
+el('reset').onclick = () => { reset(); el('reset').blur(); };
+reset(); requestAnimationFrame(frame);
+</script>
+</html>
